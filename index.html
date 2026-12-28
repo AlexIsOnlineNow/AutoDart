@@ -30,7 +30,8 @@ video{position:fixed;left:0;bottom:0;width:2px;height:2px;opacity:.01;pointer-ev
 #gzu{position:absolute;right:10px;top:calc(env(safe-area-inset-top) + 6px)}
 input#code{font:inherit;width:8em;padding:10px;text-transform:uppercase}
 body.neben .wertung{display:none}
-</style></head><body><main>
+</style></head><body><div id="version" style="font-size:12px;opacity:.7;text-align:right"></div>
+<main>
 <div><div id="buehne"><canvas id="c" width="800" height="600"></canvas></div><div id="status">Tippe auf „Kamera starten“.</div></div>
 <div>
 <div class="spieler" id="spieler"></div>
@@ -45,7 +46,7 @@ body.neben .wertung{display:none}
 <button id="fix" class="wertung">Letzten Pfeil versetzen</button><button id="hand" class="wertung">Pfeil von Hand setzen</button><button id="neu" class="rot wertung">Neues Spiel</button>
 <label>Spiel <select id="modus"><option value="501">501 Double Out</option><option value="301">301 Double Out</option><option value="0">Punkte sammeln</option></select>
 <select id="anzahl"><option value="1">1 Spieler</option><option value="2" selected>2 Spieler</option></select></label>
-<details><summary>Protokoll</summary><pre id="log" style="white-space:pre-wrap;font-size:12px"></pre></details>
+<details><summary>Protokoll</summary><button id="kopieren">Protokoll kopieren</button><button id="leeren">Protokoll löschen</button><pre id="log" style="white-space:pre-wrap;font-size:12px"></pre></details>
 <label>Empfindlichkeit <input type="range" id="emp" min="12" max="60" value="42"></label>
 </div></main>
 <div id="gross"><button id="gzu">Schließen</button><div class="spieler" id="gspieler"></div><div id="gpfeile"></div><div id="ginfo"></div></div>
@@ -60,10 +61,19 @@ body.neben .wertung{display:none}
 
 </script>
 <script>
-function log(t){const p=document.getElementById('log');if(p)p.textContent+=t+'\n';
- if(location.port==='8443')fetch('/log',{method:'POST',body:t}).catch(()=>{})}
+const VERSION='1.3';
+const GERAET=(navigator.userAgent.match(/iPhone|iPad|Macintosh|Android|Windows/)||['Gerät'])[0]+'-'+Math.random().toString(36).slice(2,5);
+const eigene=[];let zentral=[],weiterleiten=null;
+try{zentral=JSON.parse(localStorage.dartLog)||[]}catch{}
+function sammle(zeile){zentral.push(zeile);zentral=zentral.slice(-500);
+ try{localStorage.dartLog=JSON.stringify(zentral)}catch{}
+ const p=document.getElementById('log');if(p)p.textContent=zentral.join('\n')}
+function log(t){const zeile=new Date().toLocaleTimeString('de-DE')+' '+GERAET+' v'+VERSION+' '+t;
+ eigene.push(zeile);if(eigene.length>200)eigene.shift();sammle(zeile);if(weiterleiten)weiterleiten(zeile);
+ if(location.port==='8443')fetch('/log',{method:'POST',body:zeile}).catch(()=>{})}
 addEventListener('error',e=>log('JS-Fehler: '+e.message+' Zeile '+e.lineno));
 addEventListener('unhandledrejection',e=>log('Promise-Fehler: '+e.reason));
+document.getElementById('version').textContent='Version '+VERSION+' · '+GERAET;
 log('Seite geladen: '+navigator.userAgent);
 const $=id=>document.getElementById(id),cv=$('c'),x=cv.getContext('2d',{willReadFrequently:true});
 const video=document.createElement('video');video.setAttribute('playsinline','');video.setAttribute('autoplay','');video.muted=true;document.body.appendChild(video);
@@ -129,22 +139,25 @@ function fusion(L){const[a,b]=[...L].sort((p,q)=>q.q-p.q);if(!b)return a.p;
 let rolle='haupt',peer=null,conns=[];
 const netz=t=>{$('netz').textContent=t;log(t)};
 function sende(m){if(rolle==='haupt')conns.forEach(c=>c.open&&c.send(m))}
-function haupt(){if(peer)peer.destroy();conns=[];rolle='haupt';document.body.classList.remove('neben');
+function haupt(){weiterleiten=null;if(peer)peer.destroy();conns=[];rolle='haupt';document.body.classList.remove('neben');
  const Z='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',code=[...crypto.getRandomValues(new Uint8Array(6))].map(n=>Z[n%32]).join('');
  peer=new Peer('autodart-'+code);peer.on('open',()=>netz('Code für die anderen Geräte: '+code));
  peer.on('error',e=>netz('Kopplung fehlgeschlagen: '+e.type));
  peer.on('connection',c=>{c.on('open',()=>{conns.push(c);c.send(lage());netz('Code '+code+', verbunden: '+conns.length)});
   c.on('data',m=>{const ok=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
+   if(m&&m.typ==='log'&&typeof m.zeile==='string')sammle(m.zeile.slice(0,400));
    if(m&&m.typ==='treffer'&&ok(m.p)&&ok(m.c)&&ok(m.r)&&Number.isFinite(m.q))melde(m,c.peer)});
   c.on('close',()=>{conns=conns.filter(x=>x!==c);netz('Code '+code+', verbunden: '+conns.length)})})}
-function koppeln(neu){const code=$('code').value.trim().toUpperCase();if(code.length!==6)return netz('Bitte den 6-stelligen Code eingeben.');
+function koppeln(neu){weiterleiten=null;const code=$('code').value.trim().toUpperCase();if(code.length!==6)return netz('Bitte den 6-stelligen Code eingeben.');
  if(peer)peer.destroy();conns=[];rolle=neu;document.body.classList.add('neben');peer=new Peer();
  peer.on('error',e=>netz('Kopplung fehlgeschlagen: '+e.type));
  peer.on('open',()=>{const c=peer.connect('autodart-'+code,{reliable:true});
-  c.on('open',()=>{conns=[c];netz('Verbunden als '+(neu==='kamera'?'Zusatzkamera. Jetzt Kamera starten.':'Anzeige.'));if(neu==='anzeige'){$('gross').style.display='flex';wach()}});
+  c.on('open',()=>{conns=[c];weiterleiten=z=>c.open&&c.send({typ:'log',zeile:z});eigene.forEach(weiterleiten);netz('Verbunden als '+(neu==='kamera'?'Zusatzkamera. Jetzt Kamera starten.':'Anzeige.'));if(neu==='anzeige'){$('gross').style.display='flex';wach()}});
   c.on('data',m=>{if(m&&m.typ==='stand'&&Array.isArray(m.punkte)&&Array.isArray(m.wurf))male(m)});
-  c.on('close',()=>netz('Verbindung zum Hauptgerät getrennt.'))})}
-$('haupt').onclick=haupt;$('alsKamera').onclick=()=>koppeln('kamera');$('alsAnzeige').onclick=()=>koppeln('anzeige');
+  c.on('close',()=>{weiterleiten=null;netz('Verbindung zum Hauptgerät getrennt.')})})}
+$('haupt').onclick=haupt;
+$('leeren').onclick=()=>{zentral=[];try{delete localStorage.dartLog}catch{}$('log').textContent=''};
+$('kopieren').onclick=()=>navigator.clipboard.writeText(zentral.join('\n')).then(()=>netz('Protokoll kopiert.'),()=>netz('Kopieren nicht möglich.'));$('alsKamera').onclick=()=>koppeln('kamera');$('alsAnzeige').onclick=()=>koppeln('anzeige');
 $('gross-an').onclick=()=>{$('gross').style.display='flex';wach()};$('gzu').onclick=()=>$('gross').style.display='none';
 
 /* Bildanalyse */
