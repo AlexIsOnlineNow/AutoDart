@@ -1,5 +1,5 @@
 <!doctype html><html lang="de"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self' https://0.peerjs.com wss://0.peerjs.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -41,6 +41,9 @@ body.neben .wertung{display:none}
 <button id="haupt">Dieses Gerät ist Hauptgerät</button><br>
 <input id="code" placeholder="Code" maxlength="6" autocapitalize="characters" autocomplete="off">
 <button id="alsKamera">Als Zusatzkamera</button><button id="alsAnzeige">Als Anzeige</button></p><p id="netz"></p></details>
+<div id="fernbox" class="wertung"><button id="fernAn">Zusatzkamera: Bild an/aus</button>
+<div id="fernteil" hidden><img id="fern" alt="Bild der Zusatzkamera" style="width:100%;display:block"><p id="ferninfo"></p>
+<button id="fernKal">Zusatzkamera kalibrieren</button><button id="fernLeer">Board der Zusatzkamera ist leer</button></div></div>
 <button id="start">Kamera starten</button><button id="kal">Kalibrieren</button><button id="leer">Board ist leer</button>
 <button id="weiter" class="wertung">Nächster Spieler</button><button id="weg" class="rot wertung">Letzten Pfeil löschen</button>
 <button id="fix" class="wertung">Letzten Pfeil versetzen</button><button id="hand" class="wertung">Pfeil von Hand setzen</button><button id="neu" class="rot wertung">Neues Spiel</button>
@@ -61,7 +64,7 @@ body.neben .wertung{display:none}
 
 </script>
 <script>
-const VERSION='1.3';
+const VERSION='1.4';
 const GERAET=(navigator.userAgent.match(/iPhone|iPad|Macintosh|Android|Windows/)||['Gerät'])[0]+'-'+Math.random().toString(36).slice(2,5);
 const eigene=[];let zentral=[],weiterleiten=null;
 try{zentral=JSON.parse(localStorage.dartLog)||[]}catch{}
@@ -146,18 +149,32 @@ function haupt(){weiterleiten=null;if(peer)peer.destroy();conns=[];rolle='haupt'
  peer.on('connection',c=>{c.on('open',()=>{conns.push(c);c.send(lage());netz('Code '+code+', verbunden: '+conns.length)});
   c.on('data',m=>{const ok=p=>Array.isArray(p)&&p.length===2&&p.every(Number.isFinite);
    if(m&&m.typ==='log'&&typeof m.zeile==='string')sammle(m.zeile.slice(0,400));
+   if(m&&m.typ==='rolle'&&m.rolle==='kamera'){kam=c;fernzeigen(false)}
+   if(m&&m.typ==='bild'&&c===kam&&typeof m.bild==='string'&&m.bild.startsWith('data:image/jpeg')){$('fern').src=m.bild;$('ferninfo').textContent=String(m.info).slice(0,200)}
    if(m&&m.typ==='treffer'&&ok(m.p)&&ok(m.c)&&ok(m.r)&&Number.isFinite(m.q))melde(m,c.peer)});
-  c.on('close',()=>{conns=conns.filter(x=>x!==c);netz('Code '+code+', verbunden: '+conns.length)})})}
+  c.on('close',()=>{if(c===kam){kam=null;fernzeigen(false)}conns=conns.filter(x=>x!==c);netz('Code '+code+', verbunden: '+conns.length)})})}
 function koppeln(neu){weiterleiten=null;const code=$('code').value.trim().toUpperCase();if(code.length!==6)return netz('Bitte den 6-stelligen Code eingeben.');
  if(peer)peer.destroy();conns=[];rolle=neu;document.body.classList.add('neben');peer=new Peer();
  peer.on('error',e=>netz('Kopplung fehlgeschlagen: '+e.type));
  peer.on('open',()=>{const c=peer.connect('autodart-'+code,{reliable:true});
-  c.on('open',()=>{conns=[c];weiterleiten=z=>c.open&&c.send({typ:'log',zeile:z});eigene.forEach(weiterleiten);netz('Verbunden als '+(neu==='kamera'?'Zusatzkamera. Jetzt Kamera starten.':'Anzeige.'));if(neu==='anzeige'){$('gross').style.display='flex';wach()}});
-  c.on('data',m=>{if(m&&m.typ==='stand'&&Array.isArray(m.punkte)&&Array.isArray(m.wurf))male(m)});
-  c.on('close',()=>{weiterleiten=null;netz('Verbindung zum Hauptgerät getrennt.')})})}
+  c.on('open',()=>{conns=[c];weiterleiten=z=>c.open&&c.send({typ:'log',zeile:z});eigene.forEach(weiterleiten);c.send({typ:'rolle',rolle:neu});netz('Verbunden als '+(neu==='kamera'?'Zusatzkamera. Jetzt Kamera starten.':'Anzeige.'));if(neu==='kamera'&&laeuft)status('Kamera läuft bereits.');if(neu==='anzeige'){$('gross').style.display='flex';wach()}});
+  c.on('data',m=>{if(neu==='kamera'&&m&&m.typ==='cmd'){
+    if(m.cmd==='vorschau')vorschau=!!m.an;if(m.cmd==='kal')$('kal').onclick();if(m.cmd==='leer')$('leer').onclick();
+    if(m.cmd==='tipp'&&klicks&&Number.isFinite(m.x)&&Number.isFinite(m.y))tippe(m.x*cv.width,m.y*cv.height)}
+   if(m&&m.typ==='stand'&&Array.isArray(m.punkte)&&Array.isArray(m.wurf))male(m)});
+  c.on('close',()=>{weiterleiten=null;vorschau=false;netz('Verbindung zum Hauptgerät getrennt.')})})}
 $('haupt').onclick=haupt;
+let kam=null,vorschau=false;
+const befehl=(cmd,mehr)=>{if(rolle==='haupt'&&kam&&kam.open)kam.send({typ:'cmd',cmd,...mehr});else netz('Keine Zusatzkamera verbunden.')};
+function fernzeigen(an){$('fernteil').hidden=!an;if(!an)$('fern').removeAttribute('src')}
+$('fernAn').onclick=()=>{const an=$('fernteil').hidden;if(!kam)return netz('Keine Zusatzkamera verbunden.');fernzeigen(an);befehl('vorschau',{an})};
+$('fernKal').onclick=()=>befehl('kal');$('fernLeer').onclick=()=>befehl('leer');
+$('fern').onclick=e=>{const b=$('fern').getBoundingClientRect();befehl('tipp',{x:(e.clientX-b.left)/b.width,y:(e.clientY-b.top)/b.height})};
+setInterval(()=>{const c=conns[0];if(!vorschau||rolle!=='kamera'||!c||!c.open)return;
+ if(c.dataChannel&&c.dataChannel.bufferedAmount>0)return;
+ const da=video.videoWidth>0;c.send({typ:'bild',bild:da?cv.toDataURL('image/jpeg',.5):'data:image/jpeg,',info:da?$('status').textContent:'Am iPhone „Kamera starten“ tippen.'})},700);
 $('leeren').onclick=()=>{zentral=[];try{delete localStorage.dartLog}catch{}$('log').textContent=''};
-$('kopieren').onclick=()=>navigator.clipboard.writeText(zentral.join('\n')).then(()=>netz('Protokoll kopiert.'),()=>netz('Kopieren nicht möglich.'));$('alsKamera').onclick=()=>koppeln('kamera');$('alsAnzeige').onclick=()=>koppeln('anzeige');
+$('kopieren').onclick=()=>navigator.clipboard.writeText(zentral.join('\n')).then(()=>netz('Protokoll kopiert.'),()=>netz('Kopieren nicht möglich.'));$('alsKamera').onclick=()=>{koppeln('kamera');if(rolle==='kamera'&&!laeuft)kamera()};$('alsAnzeige').onclick=()=>koppeln('anzeige');
 $('gross-an').onclick=()=>{$('gross').style.display='flex';wach()};$('gzu').onclick=()=>$('gross').style.display='none';
 
 /* Bildanalyse */
@@ -233,14 +250,15 @@ async function kamera(){
 const wach=()=>navigator.wakeLock&&navigator.wakeLock.request('screen').catch(()=>{});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){wach();if(video.srcObject)video.play()}});
 
-cv.onclick=e=>{const r=cv.getBoundingClientRect(),u=(e.clientX-r.left)*cv.width/r.width,v=(e.clientY-r.top)*cv.height/r.height;
+cv.onclick=e=>{const r=cv.getBoundingClientRect();tippe((e.clientX-r.left)*cv.width/r.width,(e.clientY-r.top)*cv.height/r.height)};
+function tippe(u,v){
  if(klicks){klicks.push([u,v]);
   if(klicks.length<4)return status(`Tippe den Außenrand des Double-Rings ${NAMEN[klicks.length]}.`);
   H=homog(klicks,KP);Hi=homog(KP,klicks);try{localStorage.dartKal=JSON.stringify(klicks)}catch{}
   klicks=null;status('Liegen die gelben Linien auf den Drähten? Dann „Board ist leer“.')}
- else if(modusTipp&&H){setze(map(H,u,v),modusTipp==='fix');modusTipp=null}};
+ else if(modusTipp&&H){setze(map(H,u,v),modusTipp==='fix');modusTipp=null}}
 $('start').onclick=kamera;
-$('kal').onclick=()=>{H=ref=null;klicks=[];status(`Tippe den Außenrand des Double-Rings ${NAMEN[0]}.`)};
+$('kal').onclick=()=>{if(!video.videoWidth)return status('Erst „Kamera starten“ tippen.');H=ref=null;klicks=[];status(`Tippe den Außenrand des Double-Rings ${NAMEN[0]}.`)};
 $('leer').onclick=()=>{if(!H||!prev)return status('Erst Kamera starten und kalibrieren.');ref=leerRef=prev;hand=false;ruhig=9;status('Bereit. Wirf!')};
 $('weiter').onclick=()=>{naechster();if(prev)ref=prev};
 $('weg').onclick=()=>{wurf.pop();ende=false;zeige()};
