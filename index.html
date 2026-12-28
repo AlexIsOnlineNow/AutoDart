@@ -65,7 +65,7 @@ body.neben .wertung{display:none}
 
 </script>
 <script>
-const VERSION='2.1';
+const VERSION='2.2';
 const GERAET=(navigator.userAgent.match(/iPhone|iPad|Macintosh|Android|Windows/)||['Gerät'])[0]+'-'+Math.random().toString(36).slice(2,5);
 const eigene=[];let zentral=[],weiterleiten=null;
 try{zentral=JSON.parse(localStorage.dartLog)||[]}catch{}
@@ -164,7 +164,7 @@ const kameras=new Map();let bilderAn=true;
 function waehle(c){kam=c;kameras.forEach((k,v)=>k.classList.toggle('wahl',v===c))}
 function kachel(c){const k=document.createElement('div');k.className='kachel';k.innerHTML='<small></small><img alt="Zusatzkamera">';
  k.onclick=()=>waehle(c);k.lastChild.onclick=e=>{waehle(c);const b=e.target.getBoundingClientRect();befehl('tipp',{x:(e.clientX-b.left)/b.width,y:(e.clientY-b.top)/b.height})};
- $('kacheln').appendChild(k);kameras.set(c,k);waehle(c);befehl('vorschau',{an:bilderAn})}
+ k.zeit=Date.now();$('kacheln').appendChild(k);kameras.set(c,k);waehle(c);befehl('vorschau',{an:bilderAn})}
 let gen=0,timer=null;const erlaubt=new Set(),MEINE='ad-'+[...crypto.getRandomValues(new Uint32Array(3))].join('-');
 function nochmal(g){if(g!==gen)return;clearTimeout(timer);netz('Verbindung weg. Neuer Versuch …');timer=setTimeout(()=>{if(g===gen)koppeln(rolle)},4000)}
 function haupt(){gen++;clearTimeout(timer);weiterleiten=null;if(peer)peer.destroy();conns=[];kameras.forEach(k=>k.remove());kameras.clear();rolle='haupt';document.body.classList.remove('neben');
@@ -180,7 +180,7 @@ function haupt(){gen++;clearTimeout(timer);weiterleiten=null;if(peer)peer.destro
    if(m.typ==='log'&&typeof m.zeile==='string')sammle(m.zeile.slice(0,400));
    if(m.typ==='rolle'&&m.rolle==='kamera'&&!kameras.has(c))kachel(c);
    const k=kameras.get(c);
-   if(m.typ==='bild'&&k&&typeof m.bild==='string'&&m.bild.startsWith('data:image/jpeg')){k.lastChild.src=m.bild;k.firstChild.textContent=String(m.info).slice(0,160)}
+   if(m.typ==='bild'&&k&&typeof m.bild==='string'&&m.bild.startsWith('data:image/jpeg')){k.lastChild.src=m.bild;k.zeit=Date.now();k.gemeldet=false;k.firstChild.textContent=String(m.info).slice(0,160)}
    if(m.typ==='leer'&&k&&wurf.length)naechster();
    if(m.typ==='treffer'&&k&&ok(m.p)&&ok(m.c)&&ok(m.r)&&Number.isFinite(m.q))melde(m,c.peer)});
   c.on('close',()=>{conns=conns.filter(x=>x!==c);const k=kameras.get(c);if(k){k.remove();kameras.delete(c)}if(kam===c)kam=null;zahl()})})}
@@ -200,9 +200,23 @@ let kam=null,vorschau=false;
 const befehl=(cmd,mehr)=>{if(rolle==='haupt'&&kam&&kam.open)kam.send({typ:'cmd',cmd,...mehr});else netz('Keine Zusatzkamera verbunden.')};
 $('fernAn').onclick=()=>{bilderAn=!bilderAn;conns.forEach(c=>kameras.has(c)&&c.send({typ:'cmd',cmd:'vorschau',an:bilderAn}))};
 $('fernKal').onclick=()=>befehl('kal');$('fernAuto').onclick=()=>befehl('auto');$('fernLeer').onclick=()=>befehl('leer');
+let stau=0,nr=0,zeitAlt=-1,haenger=0;const klein=document.createElement('canvas');
+function vorschaubild(){const f=480/Math.max(cv.width,cv.height);klein.width=cv.width*f;klein.height=cv.height*f;klein.getContext('2d').drawImage(cv,0,0,klein.width,klein.height);return klein.toDataURL('image/jpeg',.5)}
+/* Wächter: steht die eigene Kamera? */
+setInterval(()=>{if(!laeuft||document.hidden)return;const t=video.currentTime;
+ if(t!==zeitAlt){zeitAlt=t;haenger=0;return}
+ const spur=video.srcObject&&video.srcObject.getVideoTracks()[0];
+ log('Kamera steht: paused='+video.paused+' spur='+(spur&&spur.readyState)+' muted='+(spur&&spur.muted));
+ if(++haenger<3&&spur&&spur.readyState==='live')video.play().catch(e=>log('play: '+e.name));
+ else{haenger=0;if(spur)spur.stop();kamera()}},3000);
+document.addEventListener('visibilitychange',()=>log(document.hidden?'Seite im Hintergrund':'Seite wieder aktiv'));
+/* Hauptgerät: bleibt ein Bild aus? */
+setInterval(()=>{if(rolle!=='haupt'||!bilderAn)return;kameras.forEach((k,c)=>{const alter=Math.round((Date.now()-k.zeit)/1000);if(alter<6)return;
+ k.firstChild.textContent='⚠ kein neues Bild seit '+alter+' s';if(!k.gemeldet){k.gemeldet=true;log('Kein Bild von '+c.peer.slice(-4)+', fordere neu an')}
+ if(c.open)c.send({typ:'cmd',cmd:'vorschau',an:true})})},3000);
 setInterval(()=>{const c=conns[0];if(!vorschau||rolle!=='kamera'||!c||!c.open)return;
- if(c.dataChannel&&c.dataChannel.bufferedAmount>0)return;
- const da=video.videoWidth>0;c.send({typ:'bild',bild:da?cv.toDataURL('image/jpeg',.5):'data:image/jpeg,',info:da?$('status').textContent:'Am iPhone „Kamera starten“ tippen.'})},700);
+ if(c.dataChannel&&c.dataChannel.bufferedAmount>0){if(++stau===8)log('Senden staut: '+c.dataChannel.bufferedAmount+' Bytes');return}stau=0;
+ const da=video.videoWidth>0;c.send({typ:'bild',bild:da?vorschaubild():'data:image/jpeg,',info:da?'#'+(++nr)+' · Kamera '+video.currentTime.toFixed(0)+' s · '+$('status').textContent:'Am iPhone „Kamera starten“ tippen.'})},700);
 $('leeren').onclick=()=>{zentral=[];try{delete localStorage.dartLog}catch{}$('log').textContent=''};
 $('kopieren').onclick=()=>navigator.clipboard.writeText(zentral.join('\n')).then(()=>netz('Protokoll kopiert.'),()=>netz('Kopieren nicht möglich.'));$('alsKamera').onclick=()=>{koppeln('kamera');if(rolle==='kamera'&&!laeuft)kamera()};$('alsAnzeige').onclick=()=>koppeln('anzeige');
 $('gross-an').onclick=()=>{$('gross').style.display='flex';wach()};$('gzu').onclick=()=>$('gross').style.display='none';
