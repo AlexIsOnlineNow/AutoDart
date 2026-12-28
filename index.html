@@ -43,8 +43,8 @@ body.neben .wertung{display:none}
 <button id="alsKamera">Als Zusatzkamera</button><button id="alsAnzeige">Als Anzeige</button></p><p id="netz"></p></details>
 <div id="fernbox" class="wertung"><button id="fernAn">Zusatzkamera: Bild an/aus</button>
 <div id="fernteil" hidden><img id="fern" alt="Bild der Zusatzkamera" style="width:100%;display:block"><p id="ferninfo"></p>
-<button id="fernKal">Zusatzkamera kalibrieren</button><button id="fernLeer">Board der Zusatzkamera ist leer</button></div></div>
-<button id="start">Kamera starten</button><button id="kal">Kalibrieren</button><button id="leer">Board ist leer</button>
+<button id="fernAuto">Zusatzkamera automatisch kalibrieren</button><button id="fernKal">Von Hand</button><button id="fernLeer">Board der Zusatzkamera ist leer</button></div></div>
+<button id="start">Kamera starten</button><button id="auto">Automatisch kalibrieren</button><button id="kal">Von Hand kalibrieren</button><button id="leer">Board ist leer</button>
 <button id="weiter" class="wertung">Nächster Spieler</button><button id="weg" class="rot wertung">Letzten Pfeil löschen</button>
 <button id="fix" class="wertung">Letzten Pfeil versetzen</button><button id="hand" class="wertung">Pfeil von Hand setzen</button><button id="neu" class="rot wertung">Neues Spiel</button>
 <label>Spiel <select id="modus"><option value="501">501 Double Out</option><option value="301">301 Double Out</option><option value="0">Punkte sammeln</option></select>
@@ -64,7 +64,7 @@ body.neben .wertung{display:none}
 
 </script>
 <script>
-const VERSION='1.4';
+const VERSION='1.5';
 const GERAET=(navigator.userAgent.match(/iPhone|iPad|Macintosh|Android|Windows/)||['Gerät'])[0]+'-'+Math.random().toString(36).slice(2,5);
 const eigene=[];let zentral=[],weiterleiten=null;
 try{zentral=JSON.parse(localStorage.dartLog)||[]}catch{}
@@ -159,7 +159,7 @@ function koppeln(neu){weiterleiten=null;const code=$('code').value.trim().toUppe
  peer.on('open',()=>{const c=peer.connect('autodart-'+code,{reliable:true});
   c.on('open',()=>{conns=[c];weiterleiten=z=>c.open&&c.send({typ:'log',zeile:z});eigene.forEach(weiterleiten);c.send({typ:'rolle',rolle:neu});netz('Verbunden als '+(neu==='kamera'?'Zusatzkamera. Jetzt Kamera starten.':'Anzeige.'));if(neu==='kamera'&&laeuft)status('Kamera läuft bereits.');if(neu==='anzeige'){$('gross').style.display='flex';wach()}});
   c.on('data',m=>{if(neu==='kamera'&&m&&m.typ==='cmd'){
-    if(m.cmd==='vorschau')vorschau=!!m.an;if(m.cmd==='kal')$('kal').onclick();if(m.cmd==='leer')$('leer').onclick();
+    if(m.cmd==='vorschau')vorschau=!!m.an;if(m.cmd==='auto')$('auto').onclick();if(m.cmd==='kal')$('kal').onclick();if(m.cmd==='leer')$('leer').onclick();
     if(m.cmd==='tipp'&&klicks&&Number.isFinite(m.x)&&Number.isFinite(m.y))tippe(m.x*cv.width,m.y*cv.height)}
    if(m&&m.typ==='stand'&&Array.isArray(m.punkte)&&Array.isArray(m.wurf))male(m)});
   c.on('close',()=>{weiterleiten=null;vorschau=false;netz('Verbindung zum Hauptgerät getrennt.')})})}
@@ -168,7 +168,7 @@ let kam=null,vorschau=false;
 const befehl=(cmd,mehr)=>{if(rolle==='haupt'&&kam&&kam.open)kam.send({typ:'cmd',cmd,...mehr});else netz('Keine Zusatzkamera verbunden.')};
 function fernzeigen(an){$('fernteil').hidden=!an;if(!an)$('fern').removeAttribute('src')}
 $('fernAn').onclick=()=>{const an=$('fernteil').hidden;if(!kam)return netz('Keine Zusatzkamera verbunden.');fernzeigen(an);befehl('vorschau',{an})};
-$('fernKal').onclick=()=>befehl('kal');$('fernLeer').onclick=()=>befehl('leer');
+$('fernAuto').onclick=()=>befehl('auto');$('fernKal').onclick=()=>befehl('kal');$('fernLeer').onclick=()=>befehl('leer');
 $('fern').onclick=e=>{const b=$('fern').getBoundingClientRect();befehl('tipp',{x:(e.clientX-b.left)/b.width,y:(e.clientY-b.top)/b.height})};
 setInterval(()=>{const c=conns[0];if(!vorschau||rolle!=='kamera'||!c||!c.open)return;
  if(c.dataChannel&&c.dataChannel.bufferedAmount>0)return;
@@ -220,9 +220,59 @@ function analyse(){const g=grau();
   if(rolle==='kamera'){conns.forEach(k=>k.open&&k.send(o));status('Treffer an Hauptgerät gesendet.')}else melde(o,'selbst')}
  else if(P.length>=F*.12){ref=g}}
 
+/* Automatische Kalibrierung: Double-Ring als Ellipse, Bull als Mitte, Rot/Grün als Drehung */
+function findeBoard(d,W,H){const N=W*H,F=new Int8Array(N),D=new Uint8Array(N);
+ for(let i=0;i<N;i++){const r=d[4*i],g=d[4*i+1],b=d[4*i+2];
+  if(r>80&&r>1.6*g&&r>1.4*b)F[i]=1;else if(g>50&&g>1.35*r&&g>1.05*b)F[i]=-1}
+ for(let y=3;y<H-3;y++)for(let x=3;x<W-3;x++)if(F[y*W+x])for(let a=-2;a<=2;a++)for(let b=-2;b<=2;b++)D[(y+a)*W+x+b]=1;
+ let ring=null,groesse=0;
+ for(let i=0;i<N;i++){if(D[i]!==1)continue;const q=[i];D[i]=2;let x0=W,x1=0,y0=H,y1=0;
+  for(let k=0;k<q.length;k++){const j=q[k],u=j%W,v=(j/W)|0;x0=Math.min(x0,u);x1=Math.max(x1,u);y0=Math.min(y0,v);y1=Math.max(y1,v);
+   for(const n of[j-1,j+1,j-W,j+W])if(D[n]===1){D[n]=2;q.push(n)}}
+  const box=(x1-x0)*(y1-y0);
+  if(box>groesse&&q.length<.45*box&&x1-x0>100&&y1-y0>100){groesse=box;ring={q,cx:(x0+x1)/2,cy:(y0+y1)/2,s:(x1-x0)/2}}}
+ if(!ring)return{fehler:'Kein Double-Ring gefunden. Ganzes Board ins Bild, mehr Licht.'};
+ const{cx,cy,s}=ring,aussen=[];
+ for(const j of ring.q){if(!F[j])continue;const u=(j%W-cx)/s,v=(((j/W)|0)-cy)/s,k=Math.floor((Math.atan2(v,u)+Math.PI)*57.29)%360,r=u*u+v*v;
+  if(!aussen[k]||r>aussen[k][2])aussen[k]=[u,v,r]}
+ let P=aussen.filter(Boolean),c;
+ for(let lauf=0;lauf<4;lauf++){const M=[0,1,2,3,4].map(()=>Array(6).fill(0));
+  for(const[u,v]of P){const z=[u*u,u*v,v*v,u,v];for(let i=0;i<5;i++){for(let k=0;k<5;k++)M[i][k]+=z[i]*z[k];M[i][5]+=z[i]}}
+  for(let i=0;i<5;i++)for(let r=0;r<5;r++)if(r!==i){const f=M[r][i]/M[i][i];for(let k=i;k<6;k++)M[r][k]-=f*M[i][k]}
+  c=M.map((z,i)=>z[5]/z[i]);
+  const rest=([u,v])=>Math.abs(c[0]*u*u+c[1]*u*v+c[2]*v*v+c[3]*u+c[4]*v-1),grenze=Math.max(.02,2*P.map(rest).sort((a,b)=>a-b)[P.length>>1]);
+  P=P.filter(p=>rest(p)<grenze*1.5)}
+ if(P.length<200)return{fehler:'Double-Ring nur teilweise erkannt.'};
+ const[a,b,cc,dd,e]=c,det=4*a*cc-b*b;if(det<=0)return{fehler:'Keine Ellipse erkannt.'};
+ const mx=(b*e-2*cc*dd)/det,my=(b*dd-2*a*e)/det,k=1+a*mx*mx+b*mx*my+cc*my*my,A=a/k,B=b/2/k,C=cc/k;
+ const w=Math.sqrt(A*C-B*B),t=Math.sqrt(A+C+2*w),p=(A+w)/t,q=B/t,r=(C+w)/t,dq=p*r-q*q;
+ const kreis=(u,v)=>{const X=(u-cx)/s-mx,Y=(v-cy)/s-my;return[p*X+q*Y,q*X+r*Y]};
+ const bild=(X,Y)=>[cx+s*(mx+(r*X-q*Y)/dq),cy+s*(my+(p*Y-q*X)/dq)];
+ let bx=0,by=0,n=0;
+ for(let i=0;i<N;i++)if(F[i]){const z=kreis(i%W,(i/W)|0);if(z[0]*z[0]+z[1]*z[1]<.09){bx+=z[0];by+=z[1];n++}}
+ if(n<8)return{fehler:'Bull nicht erkannt.'};
+ bx/=n;by/=n;const be=Math.hypot(bx,by),ex=be?bx/be:1,ey=be?by/be:0,wur=Math.sqrt(1-be*be);
+ /* Punkt auf dem entzerrten Board (Radius, Winkel ab oben) -> Bildpunkt */
+ const punkt=(rad,g)=>{const X=rad*Math.sin(g),Y=-rad*Math.cos(g),l=X*ex+Y*ey,m=Y*ex-X*ey,h=1+be*l,L=(l+be)/h,M=m*wur/h;
+  return bild(L*ex-M*ey,L*ey+M*ex)};
+ let re=0,im=0,anz=0;
+ for(const rad of[.975,.605])for(let i=0;i<720;i++){const g=i*Math.PI/360,[u,v]=punkt(rad,g),f=F[Math.round(v)*W+Math.round(u)]||0;
+  if(f){re+=f*Math.cos(10*g);im+=f*Math.sin(10*g);anz++}}
+ if(anz<300||Math.hypot(re,im)/anz<.6)return{fehler:'Felder nicht eindeutig erkannt.'};
+ const null0=Math.atan2(im,re)/10,mitte=punkt(0,0);let best=0,hoch=-2;
+ for(let i=0;i<10;i++){const g=null0+i*Math.PI/5,o=punkt(1,g),h=(mitte[1]-o[1])/Math.hypot(o[0]-mitte[0],o[1]-mitte[1]);if(h>hoch){hoch=h;best=g}}
+ return{punkte:[9,99,189,279].map(a=>punkt(1,best+a*Math.PI/180))}}
+$('auto').onclick=()=>{if(!video.videoWidth)return status('Erst „Kamera starten“ tippen.');
+ status('Suche das Board …');setTimeout(()=>{x.drawImage(video,0,0,cv.width,cv.height);
+  const e=findeBoard(x.getImageData(0,0,cv.width,cv.height).data,cv.width,cv.height);
+  if(e.fehler)return status(e.fehler+' Notfalls „Von Hand“.');
+  H=homog(e.punkte,KP);Hi=homog(KP,e.punkte);klicks=ref=null;wurf=[];zeige();
+  try{localStorage.dartKal=JSON.stringify(e.punkte)}catch{}
+  status('Erkannt. Steht die 20 richtig und liegen die Linien auf den Drähten? Dann „Board ist leer“.')},50)};
 function zeichne(){x.strokeStyle='#ffe066';x.lineWidth=1;
  if(H){for(const r of[15.9,99,107,162,170]){x.beginPath();for(let g=0;g<=360;g+=4){const p=map(Hi,...polar(r,g));g?x.lineTo(...p):x.moveTo(...p)}x.stroke()}
   for(let g=9;g<360;g+=18){x.beginPath();x.moveTo(...map(Hi,...polar(15.9,g)));x.lineTo(...map(Hi,...polar(170,g)));x.stroke()}}
+ if(H){x.fillStyle='#ffe066';x.font='bold 22px sans-serif';x.textAlign='center';x.fillText('20',...map(Hi,...polar(192,0)))}
  x.fillStyle='#0ff';for(const p of[...(H?wurf.map(d=>map(Hi,...d.P)):[]),...(klicks||[])]){x.beginPath();x.arc(p[0],p[1],5,0,7);x.fill()}}
 let zuletzt=0;
 function schleife(t){requestAnimationFrame(schleife);if(t-zuletzt<100||!video.videoWidth)return;zuletzt=t;
