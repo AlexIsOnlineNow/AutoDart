@@ -38,7 +38,7 @@ body.neben .wertung{display:none}
 <header><b>🎯 AutoDart <small id="version" style="color:var(--leise)"></small></b>
 <button id="ansicht">Kameras groß</button><button id="gross-an">Anzeige</button><button id="voll">Vollbild</button><button id="menueAn">Menü</button></header>
 <main><section id="spiel"><div class="spieler" id="spieler"></div><div id="pfeile"></div><div id="tipp"></div></section>
-<section id="kam"><div id="kacheln"><div class="kachel"><small>Dieses Gerät</small><canvas id="c" width="800" height="600"></canvas></div></div></section></main>
+<section id="kam"><div id="kacheln"><div class="kachel" id="eigene" hidden><small>Dieses Gerät</small><canvas id="c" width="800" height="600"></canvas></div></div></section></main>
 <footer><span id="status">Menü öffnen oder „Kamera starten“.</span>
 <button id="start" class="haupt">Kamera starten</button><button id="weiter" class="haupt wertung">Weiter ▶</button><button id="weg" class="rot wertung">↶ Rückgängig</button>
 <button id="fix" class="wertung">Versetzen</button><button id="hand" class="wertung">Pfeil setzen</button></footer>
@@ -65,7 +65,7 @@ body.neben .wertung{display:none}
 
 </script>
 <script>
-const VERSION='2.2';
+const VERSION='2.3';
 const GERAET=(navigator.userAgent.match(/iPhone|iPad|Macintosh|Android|Windows/)||['Gerät'])[0]+'-'+Math.random().toString(36).slice(2,5);
 const eigene=[];let zentral=[],weiterleiten=null;
 try{zentral=JSON.parse(localStorage.dartLog)||[]}catch{}
@@ -162,7 +162,8 @@ const netz=t=>{$('netz').textContent=t;log(t)};
 function sende(m){if(rolle==='haupt')conns.forEach(c=>c.open&&c.send(m))}
 const kameras=new Map();let bilderAn=true;
 function waehle(c){kam=c;kameras.forEach((k,v)=>k.classList.toggle('wahl',v===c))}
-function kachel(c){const k=document.createElement('div');k.className='kachel';k.innerHTML='<small></small><img alt="Zusatzkamera">';
+function kachel(c){const k=document.createElement('div');k.className='kachel';k.innerHTML='<small></small><div><button>Auto-Kalibrieren</button> <button>Von Hand</button> <button>Board ist leer</button></div><img alt="Zusatzkamera">';
+ k.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{waehle(c);befehl(['auto','kal','leer'][i])});
  k.onclick=()=>waehle(c);k.lastChild.onclick=e=>{waehle(c);const b=e.target.getBoundingClientRect();befehl('tipp',{x:(e.clientX-b.left)/b.width,y:(e.clientY-b.top)/b.height})};
  k.zeit=Date.now();$('kacheln').appendChild(k);kameras.set(c,k);waehle(c);befehl('vorschau',{an:bilderAn})}
 let gen=0,timer=null;const erlaubt=new Set(),MEINE='ad-'+[...crypto.getRandomValues(new Uint32Array(3))].join('-');
@@ -343,7 +344,7 @@ async function kamera(){
   schritt='Video abspielen';log(schritt);video.srcObject=strom;
   try{await video.play()}catch(e){if(e.name!=='AbortError')throw e;log('play() abgebrochen, neuer Versuch');
    await new Promise(r=>setTimeout(r,500));await video.play()}
-  log('Video läuft '+video.videoWidth+'x'+video.videoHeight);
+  $('eigene').hidden=false;log('Video läuft '+video.videoWidth+'x'+video.videoHeight);
   if(!laeuft){laeuft=true;requestAnimationFrame(schleife)}wach();
   status(H?'Stimmen die gelben Linien? Dann „Board ist leer“. Sonst „Kalibrieren“.':'Jetzt „Kalibrieren“ tippen.')}
  catch(e){$('start').disabled=false;
