@@ -54,7 +54,7 @@ body.neben .wertung{display:none}
 <div class="wertung"><h3>Zusatzkameras</h3><p>Zum Auswählen eine Kachel antippen.</p><button id="fernAn">Bilder an/aus</button><button id="fernAuto">Auto-Kalibrierung</button><button id="fernKal">Von Hand</button><button id="fernLeer">Board ist leer</button></div>
 <h3>Geräte koppeln</h3><button id="haupt">Als Hauptgerät</button><br><input id="code" placeholder="Code" maxlength="6" autocapitalize="characters" autocomplete="off" size="8">
 <button id="alsKamera">Zusatzkamera</button><button id="alsAnzeige">Anzeige</button><p id="netz"></p>
-<details><summary>Protokoll</summary><button id="kopieren">Kopieren</button><button id="leeren">Löschen</button><pre id="log" style="white-space:pre-wrap;font-size:11px"></pre></details></div>
+<details><summary>Protokoll</summary><button id="kopieren">Kopieren</button><button id="leeren">Löschen</button><button id="fehlerSpeichern">Fehlerbilder speichern (0)</button><pre id="log" style="white-space:pre-wrap;font-size:11px"></pre></details></div>
 <div id="anfragen"></div>
 <div id="korr" hidden></div>
 <div id="gross"><button id="gzu">Schließen</button><div class="spieler" id="gspieler"></div><div id="gpfeile"></div><div id="ginfo"></div></div>
@@ -69,7 +69,7 @@ body.neben .wertung{display:none}
 
 </script>
 <script>
-const VERSION='2.5';
+const VERSION='2.7';
 const GERAET=(navigator.userAgent.match(/iPhone|iPad|Macintosh|Android|Windows/)||['Gerät'])[0]+'-'+Math.random().toString(36).slice(2,5);
 const eigene=[];let zentral=[],weiterleiten=null;
 try{zentral=JSON.parse(localStorage.dartLog)||[]}catch{}
@@ -138,8 +138,10 @@ function naechster(){if(rolle!=='haupt')return;sammel=[];
  const a=auswertung();verlauf.push({i:dran,n:wurf.length,p:a.bust?0:summe(),vor:stand[dran],wurf});
  stand[dran]=a.neu;dran=(dran+1)%stand.length;wurf=[];zeige();status(spielername(dran)+' ist dran.')}
 function zurueck(){if(!wurf.length){const v=verlauf.pop();if(!v)return;dran=v.i;stand[dran]=v.vor;wurf=v.wurf}wurf.pop();ende=false;zeige()}
-function setze(P,frag){if(ende||wurf.length>=3||auswertung().bust)return;
- const w=wertung(P);wurf.push({...w,P,frag});status(`Erkannt: ${w.t} (${w.p} Punkte)`);zeige();const a=auswertung();
+function setze(P,frag,ids){if(ende)return;
+ const v=wurf.findIndex(d=>d.vage);if(wurf.length>=3&&v>=0)wurf.splice(v,1); /* echter Treffer verdrängt „Aus ?“ */
+ if(wurf.length>=3||auswertung().bust)return;
+ const w=wertung(P);wurf.push({...w,P,frag,ids});status(`Erkannt: ${w.t} (${w.p} Punkte)`);zeige();const a=auswertung();
  if(a.sieg)sage('Game shot! '+spielername(dran));else if(a.bust)sage('Überworfen');else if(wurf.length===3)sage(String(summe()))}
 
 /* Mehrere Kameras: Beobachtungen desselben Wurfs zusammenführen */
@@ -154,10 +156,10 @@ function melde(o,quelle){
   letzte={zeit:Date.now(),quellen:sammel.map(s=>s.quelle)};
   if(sammel.length>1)log('Zusammengeführt aus '+sammel.length+' Kameras');
   const mehrere=kameras.size+(laeuft?1:0)>1,allein=sammel.length<2;
-  const frag=mehrere&&(allein||new Set(sammel.map(o=>wertung(o.p).t)).size>1);
+  const ids=sammel.map(o=>o.id);const frag=mehrere&&(allein||new Set(sammel.map(o=>wertung(o.p).t)).size>1);
   const grund=allein&&sammel[0].q<2?'Form zu undeutlich':mehrere&&allein&&wertung(P).t==='Aus'?'„Aus“ nur von einer Kamera gesehen':'';
-  sammel=[];if(grund){log('Nicht gewertet: '+grund);return status('Nicht gewertet ('+grund+'). Falls es ein Pfeil war: Feld antippen.')}
-  setze(P,frag)},rolle==='haupt'&&conns.length?1200:0)}
+  sammel=[];if(grund){log('Unsicher: '+grund);if(!ende&&wurf.length<3&&!auswertung().bust){wurf.push({t:'Aus',p:0,P:[0,999],frag:true,vage:true,ids});zeige();status('Unsicher ('+grund+'). Feld antippen und prüfen.')}return}
+  setze(P,frag,ids)},rolle==='haupt'&&conns.length?1200:0)}
 /* Jede Kamera sieht den Schaft als Linie durch die Spitze: der Schnittpunkt zweier Linien ist der Einstich */
 function fusion(L){ /* Ergebnis in mm */const[a,b]=[...L].sort((p,q)=>q.q-p.q);if(!b)return a.p;
  const d=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]),nenner=a.r[0]*b.r[1]-a.r[1]*b.r[0];
@@ -193,7 +195,8 @@ function haupt(){gen++;clearTimeout(timer);weiterleiten=null;if(peer)peer.destro
    if(m.typ==='rolle'&&m.rolle==='kamera'&&!kameras.has(c))kachel(c);
    const k=kameras.get(c);
    if(m.typ==='bild'&&k&&typeof m.bild==='string'&&m.bild.startsWith('data:image/jpeg')){k.lastChild.src=m.bild;k.zeit=Date.now();k.gemeldet=false;k.firstChild.textContent=String(m.info).slice(0,160)}
-   if(m.typ==='leer'&&k&&wurf.length)naechster();
+   if(m.typ==='beleg'&&k)nimm(m,c.peer.slice(-4));
+   if(m.typ==='leer'&&k&&wurf.some(d=>!d.vage))naechster();
    if(m.typ==='treffer'&&k&&ok(m.p)&&ok(m.c)&&ok(m.r)&&Number.isFinite(m.q))melde(m,c.peer)});
   c.on('close',()=>{conns=conns.filter(x=>x!==c);const k=kameras.get(c);if(k){k.remove();kameras.delete(c)}if(kam===c)kam=null;zahl()})})}
 function koppeln(neu){weiterleiten=null;const code=$('code').value.trim().toUpperCase();if(code.length!==6)return netz('Bitte den 6-stelligen Code eingeben.');
@@ -203,7 +206,7 @@ function koppeln(neu){weiterleiten=null;const code=$('code').value.trim().toUppe
   const bereit=()=>{weiterleiten=z=>c.open&&c.send({typ:'log',zeile:z});eigene.forEach(weiterleiten);c.send({typ:'rolle',rolle:neu});netz('Verbunden als '+(neu==='kamera'?'Zusatzkamera. Jetzt Kamera starten.':'Anzeige.'));if(neu==='kamera'&&laeuft)status('Kamera läuft bereits.');if(neu==='anzeige'){$('gross').style.display='flex';wach()}};
   c.on('open',()=>{conns=[c];netz('Warte auf „Zulassen“ am Hauptgerät …')});
   c.on('data',m=>{if(m&&m.typ==='ok')bereit();if(neu==='kamera'&&m&&m.typ==='cmd'){
-    if(m.cmd==='vorschau')vorschau=!!m.an;if(m.cmd==='auto')$('auto').onclick();if(m.cmd==='kal')$('kal').onclick();if(m.cmd==='leer')$('leer').onclick();
+    if(m.cmd==='foto'&&video.videoWidth)c.send(foto(String(m.fid)));if(m.cmd==='vorschau')vorschau=!!m.an;if(m.cmd==='auto')$('auto').onclick();if(m.cmd==='kal')$('kal').onclick();if(m.cmd==='leer')$('leer').onclick();
     if(m.cmd==='tipp'&&klicks&&Number.isFinite(m.x)&&Number.isFinite(m.y))tippe(m.x*cv.width,m.y*cv.height)}
    if(m&&m.typ==='stand'&&Array.isArray(m.spieler)&&Array.isArray(m.wurf))male(m)});
   c.on('close',()=>{weiterleiten=null;vorschau=false;nochmal(g)})})}
@@ -229,9 +232,42 @@ setInterval(()=>{if(rolle!=='haupt'||!bilderAn)return;kameras.forEach((k,c)=>{co
 setInterval(()=>{const c=conns[0];if(!vorschau||rolle!=='kamera'||!c||!c.open)return;
  if(c.dataChannel&&c.dataChannel.bufferedAmount>0){if(++stau===8)log('Senden staut: '+c.dataChannel.bufferedAmount+' Bytes');return}stau=0;
  const da=video.videoWidth>0;c.send({typ:'bild',bild:da?vorschaubild():'data:image/jpeg,',info:da?'#'+(++nr)+' · Kamera '+video.currentTime.toFixed(0)+' s · '+$('status').textContent:'Am iPhone „Kamera starten“ tippen.'})},700);
-$('leeren').onclick=()=>{zentral=[];try{delete localStorage.dartLog}catch{}$('log').textContent=''};
+$('fehlerSpeichern').onclick=speichern;
+$('leeren').onclick=()=>{fehler.length=0;belege.clear();$('fehlerSpeichern').textContent='Fehlerbilder speichern (0)';zentral=[];try{delete localStorage.dartLog}catch{}$('log').textContent=''};
 $('kopieren').onclick=()=>navigator.clipboard.writeText(zentral.join('\n')).then(()=>netz('Protokoll kopiert.'),()=>netz('Kopieren nicht möglich.'));$('alsKamera').onclick=()=>{koppeln('kamera');if(rolle==='kamera'&&!laeuft)kamera()};$('alsAnzeige').onclick=()=>koppeln('anzeige');
 $('gross-an').onclick=()=>{$('gross').style.display='flex';wach()};$('gzu').onclick=()=>$('gross').style.display='none';
+
+/* Fehlerbilder: bei jeder Korrektur Kamerabilder aufheben, nur im Speicher des Hauptgeräts */
+const belege=new Map(),fehler=[];
+const hilf=document.createElement('canvas');
+function jpg(grauwerte){hilf.width=cv.width;hilf.height=cv.height;const h=hilf.getContext('2d');
+ if(grauwerte){const d=h.createImageData(cv.width,cv.height);grauwerte.forEach((g,i)=>d.data.set([g,g,g,255],i*4));h.putImageData(d,0,0)}else h.drawImage(video,0,0,cv.width,cv.height);
+ return hilf.toDataURL('image/jpeg',.8)}
+const bildOk=b=>typeof b==='string'&&b.startsWith('data:image/jpeg;base64,')&&b.length<600000;
+function nimm(m,von){const b={von,bild:bildOk(m.bild)?m.bild:null,vorher:bildOk(m.vorher)?m.vorher:null,meta:m.meta};
+ if(m.fid){const f=fehler.find(f=>f.fid===m.fid);if(f)f.jetzt.push(b)}
+ else{belege.set(String(m.id),b);if(belege.size>40)belege.delete(belege.keys().next().value)}}
+const foto=fid=>({typ:'beleg',fid,bild:jpg(),meta:{H,marke:marke&&marke.s}});
+function merke(nr,alt,neu,ids){const f={fid:'f'+Date.now(),nr:fehler.length+1,zeit:new Date().toLocaleTimeString('de-DE'),pfeil:nr,alt,neu,treffer:(ids||[]).map(i=>belege.get(i)).filter(Boolean),jetzt:[]};
+ fehler.push(f);if(fehler.length>30)fehler.shift();
+ if(laeuft&&video.videoWidth)nimm(foto(f.fid),GERAET);kameras.forEach((k,c)=>c.open&&c.send({typ:'cmd',cmd:'foto',fid:f.fid}));
+ $('fehlerSpeichern').textContent='Fehlerbilder speichern ('+fehler.length+')';return f.nr}
+/* ZIP ohne Kompression */
+function zip(dateien){const T=Array.from({length:256},(_,n)=>{for(let k=0;k<8;k++)n=n&1?0xedb88320^(n>>>1):n>>>1;return n>>>0});
+ const teile=[],verz=[];let pos=0;const kopf=(l,w)=>{const a=new Uint8Array(l),v=new DataView(a.buffer);w.forEach(([o,n,z])=>z===2?v.setUint16(o,n,true):v.setUint32(o,n,true));return a};
+ for(const[name,d]of dateien){const n=new TextEncoder().encode(name);let c=-1;for(const x of d)c=T[(c^x)&255]^(c>>>8);c=(~c)>>>0;
+  const g=[c,d.length,d.length];teile.push(kopf(30,[[0,0x04034b50],[4,20,2],[14,g[0]],[18,g[1]],[22,g[2]],[26,n.length,2]]),n,d);
+  verz.push(kopf(46,[[0,0x02014b50],[4,20,2],[6,20,2],[16,g[0]],[20,g[1]],[24,g[2]],[28,n.length,2],[42,pos]]),n);pos+=30+n.length+d.length}
+ const lang=verz.reduce((s,a)=>s+a.length,0),z=dateien.length;
+ return new Blob([...teile,...verz,kopf(22,[[0,0x06054b50],[8,z,2],[10,z,2],[12,lang],[16,pos]])],{type:'application/zip'})}
+function speichern(){if(!fehler.length)return netz('Noch keine Korrekturen mit Bildern.');
+ const text=t=>new TextEncoder().encode(t),bytes=u=>Uint8Array.from(atob(u.split(',')[1]),c=>c.charCodeAt(0)),D=[['protokoll.txt',text(zentral.join('\n'))]];
+ for(const f of fehler){const o='fehler-'+String(f.nr).padStart(2,'0')+'/',info={zeit:f.zeit,pfeil:f.pfeil,erkannt:f.alt,richtig:f.neu,bilder:[]};
+  for(const art of['treffer','jetzt'])f[art].forEach((b,i)=>{const n=art+'-'+(i+1)+'-'+String(b.von).replace(/[^\w-]/g,'');
+   if(b.bild)D.push([o+n+'.jpg',bytes(b.bild)]);if(b.vorher)D.push([o+n+'-vorher.jpg',bytes(b.vorher)]);info.bilder.push({name:n,daten:b.meta})});
+  D.push([o+'daten.json',text(JSON.stringify(info,null,1))])}
+ const a=document.createElement('a');a.href=URL.createObjectURL(zip(D));a.download='dart-fehler.zip';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),5000)}
+addEventListener('beforeunload',e=>{if(fehler.length){e.preventDefault();e.returnValue=''}});
 
 /* Bildanalyse */
 function grau(){const d=x.getImageData(0,0,cv.width,cv.height).data,g=new Uint8Array(d.length/4);
@@ -263,7 +299,9 @@ function spitze(P){const n=P.length;let mx=0,my=0,a=0,b=0,c=0;
  return{u:E.reduce((s,p)=>s+p.u,0)/E.length,v:E.reduce((s,p)=>s+p.v,0)/E.length,c:[mx,my],c2:[mx+cs*50,my+sn*50],q:Math.min(20,lang/(quer+1))}}
 
 function analyse(){const g=grau();
- if(!H||!ref){prev=g;return}
+ if(!H||!ref){if(H&&prev&&prev.length===g.length){if(!roi)bereich();
+   if(maske(g,prev).n>flaeche()*.004)ruhig=0;else if(++ruhig>=15){ref=leerRef=g;hand=hatPfeil=false;marke=null;ruhig=9;status('Bereit. Wirf!')}}
+  prev=g;return}
  if(!roi)bereich();const F=flaeche(),bewegt=maske(g,prev).n;prev=g;
  if(bewegt>F*.004){ruhig=0;if(bewegt>F*.08){hand=true}return}
  if(++ruhig!==4)return;
@@ -271,15 +309,17 @@ function analyse(){const g=grau();
  if(hand){hand=false;marke=null;
   const nl=maske(g,leerRef).n;
   if(nl<F*.015||(nl<F*.04&&nl<.4*maske(ref,leerRef).n)){ref=g;leerRef=g;marke=null;if(hatPfeil){hatPfeil=false;
-    if(rolle==='kamera')conns.forEach(k=>k.open&&k.send({typ:'leer'}));else if(wurf.length)naechster()}}
+    if(rolle==='kamera')conns.forEach(k=>k.open&&k.send({typ:'leer'}));else if(wurf.some(d=>!d.vage))naechster()}}
   else if(d.n>F*.01){ref=g;status('Bild hat sich geändert. Wenn das Board leer ist: „Board ist leer“.')}
   return}
  if(d.n<F*.0015){ref=g;if(!wurf.length)leerRef=g;return}
  const P=groessterFleck(d.m);
- if(P.length>F*.0015&&P.length<F*.12){const s=spitze(P),c=map(H,...s.c),c2=map(H,...s.c2);ref=g;
-  marke={s};const o={typ:'treffer',von:GERAET,p:map(H,s.u,s.v),c,r:[c2[0]-c[0],c2[1]-c[1]],q:s.q};
+ if(P.length>F*.0015&&P.length<F*.12){const s=spitze(P),c=map(H,...s.c),c2=map(H,...s.c2),vor=ref;ref=g;
+  marke={s};const o={typ:'treffer',id:GERAET+'-'+Date.now(),von:GERAET,p:map(H,s.u,s.v),c,r:[c2[0]-c[0],c2[1]-c[1]],q:s.q};
   if(Math.hypot(...o.p)>172&&s.q<4)return log('Verworfen: Form passt nicht zu einem Pfeil');hatPfeil=true;
-  if(rolle==='kamera'){conns.forEach(k=>k.open&&k.send(o));status('Treffer an Hauptgerät gesendet.')}else melde(o,'selbst')}
+  const beleg={typ:'beleg',id:o.id,bild:jpg(),vorher:jpg(vor),meta:{u:s.u,v:s.v,c:s.c,c2:s.c2,q:s.q,mm:o.p,H}};
+  if(rolle!=='kamera')nimm(beleg,GERAET);
+  if(rolle==='kamera'){conns.forEach(k=>k.open&&k.send(beleg));conns.forEach(k=>k.open&&k.send(o));status('Treffer an Hauptgerät gesendet.')}else melde(o,'selbst')}
  else if(P.length>=F*.12){ref=g}}
 
 /* Automatische Kalibrierung: Double-Ring als Ellipse, Bull als Mitte, Rot/Grün als Drehung */
@@ -388,8 +428,9 @@ $('korr').onclick=e=>{const v=e.target.dataset.w;if(!v)return;
  const n=+v,alt=wurf[kNr];
  if(v==='weg'){if(alt)wurf.splice(kNr,1)}
  else{const w=v==='bull'?{t:'Bull',p:50,d:true}:n===25?{t:'25',p:25}:n===0?{t:'Aus',p:0}:{t:['','','D','T'][kFaktor]+n,p:kFaktor*n,d:kFaktor===2};
-  wurf[kNr]={...w,P:alt?alt.P:[0,999]}}
- log('Korrigiert: Pfeil '+(kNr+1)+' '+(alt?alt.t:'–')+' → '+(wurf[kNr]&&v!=='weg'?wurf[kNr].t:'gelöscht'));ende=false;zeige()};
+  wurf[kNr]={...w,P:alt?alt.P:[0,999],ids:alt&&alt.ids}}
+ const bildNr=merke(kNr+1,alt?alt.t:'–',v==='weg'?'gelöscht':wurf[kNr].t,alt&&alt.ids);
+ log('Bilder in fehler-'+String(bildNr).padStart(2,'0')+' · Korrigiert: Pfeil '+(kNr+1)+' '+(alt?alt.t:'–')+' → '+(wurf[kNr]&&v!=='weg'?wurf[kNr].t:'gelöscht'));ende=false;zeige()};
 $('neu').onclick=$('modus').onchange=$('anzahl').onchange=neuesSpiel;$('dout').onchange=zeige;
 $('menueAn').onclick=()=>$('menue').hidden=!$('menue').hidden;$('menueZu').onclick=()=>$('menue').hidden=true;
 $('ansicht').onclick=()=>{$('ansicht').textContent=document.body.classList.toggle('kameras')?'Spiel groß':'Kameras groß'};
