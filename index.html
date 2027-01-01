@@ -2368,7 +2368,7 @@ var qrcode = function() {
 
 </script>
 <script>
-const VERSION='2.8';
+const VERSION='2.9';
 const GERAET=(navigator.userAgent.match(/iPhone|iPad|Macintosh|Android|Windows/)||['Gerät'])[0]+'-'+Math.random().toString(36).slice(2,5);
 const eigene=[];let zentral=[],weiterleiten=null;
 try{zentral=JSON.parse(localStorage.dartLog)||[]}catch{}
@@ -2437,10 +2437,10 @@ function naechster(){if(rolle!=='haupt')return;sammel=[];
  const a=auswertung();verlauf.push({i:dran,n:wurf.length,p:a.bust?0:summe(),vor:stand[dran],wurf});
  stand[dran]=a.neu;dran=(dran+1)%stand.length;wurf=[];zeige();status(spielername(dran)+' ist dran.')}
 function zurueck(){if(!wurf.length){const v=verlauf.pop();if(!v)return;dran=v.i;stand[dran]=v.vor;wurf=v.wurf}wurf.pop();ende=false;zeige()}
-function setze(P,frag,ids){if(ende)return;
+function setze(P,frag,ids,wahl){if(ende)return;
  const v=wurf.findIndex(d=>d.vage);if(wurf.length>=3&&v>=0)wurf.splice(v,1); /* echter Treffer verdrängt „Aus ?“ */
  if(wurf.length>=3||auswertung().bust)return;
- const w=wertung(P);wurf.push({...w,P,frag,ids});status(`Erkannt: ${w.t} (${w.p} Punkte)`);zeige();const a=auswertung();
+ const w=wertung(P);wurf.push(wahl?{t:wahl.map(w=>w.t).join('/'),p:0,P,frag,ids,wahl}:{...w,P,frag,ids});status(`Erkannt: ${w.t} (${w.p} Punkte)`);zeige();const a=auswertung();
  if(a.sieg)sage('Game shot! '+spielername(dran));else if(a.bust)sage('Überworfen');else if(wurf.length===3)sage(String(summe()))}
 
 /* Mehrere Kameras: Beobachtungen desselben Wurfs zusammenführen */
@@ -2449,25 +2449,34 @@ function melde(o,quelle){
  if(!sammel.length&&Date.now()-letzte.zeit<2000&&!letzte.quellen.includes(quelle))return;
  if(sammel.some(s=>s.quelle===quelle))return;
  sammel.push({...o,quelle});
- if(sammel.length===1)setTimeout(()=>{if(!sammel.length)return;const P=fusion(sammel);
+ if(sammel.length===1)setTimeout(()=>{if(!sammel.length)return;const F=fusion(sammel),P=F.P;
   const text=Q=>wertung(Q).t+' ('+Q.map(Math.round).join('/')+' mm)';
   log('Sichten: '+sammel.map(o=>(o.von||GERAET)+' '+text(o.p)+' Schärfe '+o.q.toFixed(1)).join(' | ')+' → '+text(P));
   letzte={zeit:Date.now(),quellen:sammel.map(s=>s.quelle)};
   if(sammel.length>1)log('Zusammengeführt aus '+sammel.length+' Kameras');
   const mehrere=kameras.size+(laeuft?1:0)>1,allein=sammel.length<2;
-  const ids=sammel.map(o=>o.id);const frag=mehrere&&(allein||new Set(sammel.map(o=>wertung(o.p).t)).size>1);
+  const ids=sammel.map(o=>o.id);const frag=!F.sicher||(mehrere&&allein);
   const grund=allein&&sammel[0].q<2?'Form zu undeutlich':mehrere&&allein&&wertung(P).t==='Aus'?'„Aus“ nur von einer Kamera gesehen':'';
   sammel=[];if(grund){log('Unsicher: '+grund);if(!ende&&wurf.length<3&&!auswertung().bust){wurf.push({t:'Aus',p:0,P:[0,999],frag:true,vage:true,ids});zeige();status('Unsicher ('+grund+'). Feld antippen und prüfen.')}return}
-  setze(P,frag,ids)},rolle==='haupt'&&conns.length?1200:0)}
+  setze(P,frag,ids,F.wahl)},rolle==='haupt'&&conns.length?1200:0)}
 /* Jede Kamera sieht den Schaft als Linie durch die Spitze: der Schnittpunkt zweier Linien ist der Einstich */
-function fusion(L){ /* Ergebnis in mm */const[a,b]=[...L].sort((p,q)=>q.q-p.q);if(!b)return a.p;
+function fusion(L){ /* Ergebnis in mm, mit Güte 0..1 */
+ const[a,b]=[...L].sort((p,q)=>q.q-p.q),kl=v=>Math.max(0,Math.min(1,v)),ka=o=>Number.isFinite(o.k)?o.k:1;
+ if(!b)return{P:a.p,sicher:ka(a)>=.55};
  const d=(p,q)=>Math.hypot(p[0]-q[0],p[1]-q[1]),nenner=a.r[0]*b.r[1]-a.r[1]*b.r[0];
- if(Math.abs(nenner)/(Math.hypot(...a.r)*Math.hypot(...b.r))>.25){
-  const t=((b.c[0]-a.c[0])*b.r[1]-(b.c[1]-a.c[1])*b.r[0])/nenner,S=[a.c[0]+t*a.r[0],a.c[1]+t*a.r[1]];
-  if(Math.min(d(S,a.p),d(S,b.p))<30)return S}
- if(d(a.p,b.p)<15)return[(a.p[0]*a.q+b.p[0]*b.q)/(a.q+b.q),(a.p[1]*a.q+b.p[1]*b.q)/(a.q+b.q)];
- return Math.hypot(...a.p)>170&&Math.hypot(...b.p)<=170?b.p:a.p}
-
+ const sin=Math.min(1,Math.abs(nenner)/(Math.hypot(...a.r)*Math.hypot(...b.r))||0),winkel=Math.asin(sin)*180/Math.PI;
+ let S=null,abstand=Infinity;
+ if(sin>.05){const t=((b.c[0]-a.c[0])*b.r[1]-(b.c[1]-a.c[1])*b.r[0])/nenner;S=[a.c[0]+t*a.r[0],a.c[1]+t*a.r[1]];abstand=(d(S,a.p)+d(S,b.p))/2}
+ const plaus=S&&Math.hypot(...S)<230&&!(Math.hypot(...S)>170&&Math.hypot(...a.p)<=170&&Math.hypot(...b.p)<=170)?1:0;
+ const form=kl(Math.min(a.q,b.q)/10),kal=Math.min(ka(a),ka(b));
+ const G=Math.min(kl((winkel-10)/35),kl(1-abstand/30),plaus)*(.5+.5*form)*kal;
+ log('Fusion: Winkel '+winkel.toFixed(0)+'°, Abstand '+(S?abstand.toFixed(0):'–')+' mm, Form '+form.toFixed(1)+', Kalibrierung '+kal.toFixed(1)+', plausibel '+(plaus?'ja':'nein')+' → Güte '+G.toFixed(2));
+ const wa=wertung(a.p),wb=wertung(b.p);
+ if(G>=.35)return{P:S,sicher:G>=.55||(wa.t===wb.t&&wertung(S).t===wa.t)};
+ const ga=a.q*ka(a)+.01,gb=b.q*ka(b)+.01,M=[(a.p[0]*ga+b.p[0]*gb)/(ga+gb),(a.p[1]*ga+b.p[1]*gb)/(ga+gb)];
+ if(wa.t===wb.t)return{P:M,sicher:d(a.p,b.p)<15&&kal>=.55};
+ if(d(a.p,b.p)<15)return{P:M,sicher:false};
+ return{P:M,sicher:false,wahl:[wa,wb]}}
 /* Kopplung (WebRTC): übertragen werden nur Treffer und Spielstand, kein Bild */
 let rolle='haupt',peer=null,conns=[];
 const netz=t=>{$('netz').textContent=t;log(t)};
@@ -2618,7 +2627,7 @@ function analyse(){const g=grau();
  if(d.n<F*.0015){ref=g;if(!wurf.length)leerRef=g;return}
  const P=groessterFleck(d.m);
  if(P.length>F*.0015&&P.length<F*.12){const s=spitze(P),c=map(H,...s.c),c2=map(H,...s.c2),vor=ref;ref=g;
-  marke={s};const o={typ:'treffer',id:GERAET+'-'+Date.now(),von:GERAET,p:map(H,s.u,s.v),c,r:[c2[0]-c[0],c2[1]-c[1]],q:s.q};
+  marke={s};const o={typ:'treffer',id:GERAET+'-'+Date.now(),von:GERAET,p:map(H,s.u,s.v),c,r:[c2[0]-c[0],c2[1]-c[1]],q:s.q,k:bewegtKam?.2:guete};
   if(Math.hypot(...o.p)>172&&s.q<4)return log('Verworfen: Form passt nicht zu einem Pfeil');hatPfeil=true;
   const beleg={typ:'beleg',id:o.id,bild:jpg(),vorher:jpg(vor),meta:{u:s.u,v:s.v,c:s.c,c2:s.c2,q:s.q,mm:o.p,H}};
   if(rolle!=='kamera')nimm(beleg,GERAET);
@@ -2676,7 +2685,27 @@ $('auto').onclick=()=>{if(!video.videoWidth)return status('Erst „Kamera starte
   status('Erkannt. Steht die 20 richtig und liegen die Linien auf den Drähten? Dann „Board ist leer“.')},50)};
 let marke=null;
 function ladeKal(h){H=Hi=klicks=null;try{if(+localStorage.dartKalH===h){const k=JSON.parse(localStorage.dartKal);H=homog(k,KP);Hi=homog(KP,k)}}catch{}}
-function zeichne(){x.strokeStyle='#ffe066';x.lineWidth=1;
+/* Kalibrierung prüfen: liegen Rot/Grün dort, wo H sie erwartet? Bewegt sich das Bild? */
+let guete=1,warn='',bewegtKam=false,anker=null,pruefH=null,faellig=0,zuletztGeprueft=0;
+function pruefe(){const d=x.getImageData(0,0,cv.width,cv.height).data;let n=0,ok=0,falsch=0;
+ for(let f=0;f<20;f++)for(const a of[-5,0,5])for(const rad of[103,166]){const[u,v]=map(Hi,...polar(rad,f*18+a)).map(Math.round);n++;
+  if(u<0||v<0||u>=cv.width||v>=cv.height)continue;const i=4*(v*cv.width+u),R=d[i],G=d[i+1],B=d[i+2];
+  const ist=R>80&&R>1.6*G&&R>1.4*B?1:G>50&&G>1.35*R&&G>1.05*B?-1:0,soll=f%2?-1:1;if(ist===soll)ok++;else if(ist===-soll)falsch++}
+ guete=Math.max(ok,falsch)/n;const m=map(Hi,0,0),z=map(Hi,...polar(100,0)),w=Math.atan2(z[0]-m[0],m[1]-z[1])*180/Math.PI,verdreht=falsch>ok&&guete>.3;
+ warn=verdreht?'20 FALSCH: Farben um ein Feld verdreht':Math.abs(w)>14?'20 PRÜFEN: '+w.toFixed(0)+'° neben oben':guete<.55?'KALIBRIERUNG SCHLECHT':'';
+ if(verdreht)guete=.1;
+ const text='Kalibrierung '+Math.round(guete*100)+' % ('+(guete>=.75?'gut':guete>=.55?'mäßig':'schlecht')+')';log(text+(warn?' · '+warn:''));status(text+(warn?'. '+warn:''));
+ const g=grau(),W=cv.width,pts=[];for(let y=20;y<cv.height-20;y+=5)for(let u=20;u<W-20;u+=5){const i=y*W+u;if(Math.abs(g[i+2]-g[i-2])+Math.abs(g[i+2*W]-g[i-2*W])>50){const[X,Y]=map(H,u,y);if(X*X+Y*Y<230*230)pts.push(i)}}
+ anker=pts.length>80?{g,pts:pts.filter((_,i)=>i%Math.ceil(pts.length/500)===0),W}:null;bewegtKam=false}
+function versatz(){if(!anker||anker.W!==cv.width)return;const g=grau(),{pts}=anker;if(g.length!==anker.g.length)return;
+ const fehlerBei=(dx,dy)=>{const o=dy*cv.width+dx,D=pts.map(i=>g[i+o]-anker.g[i]),m=D.reduce((a,b)=>a+b,0)/D.length;return D.reduce((a,b)=>a+Math.min(60,Math.abs(b-m)),0)/D.length};
+ const null0=fehlerBei(0,0);let best=null0,bx=0,by=0;for(let dy=-12;dy<=12;dy++)for(let dx=-12;dx<=12;dx++){const f=fehlerBei(dx,dy);if(f<best){best=f;bx=dx;by=dy}}
+ const neu=Math.hypot(bx,by)>=3&&best<.7*null0;if(neu===bewegtKam)return;bewegtKam=neu;
+ log(neu?'Kamerabewegung erkannt: '+bx+'/'+by+' px':'Kamera wieder in Position');status(neu?'Kamera bewegt. Bitte neu kalibrieren.':'Kamera wieder in Position.')}
+function kontrolle(t){if(!H)return;if(H!==pruefH){pruefH=H;anker=null;bewegtKam=false;warn='';faellig=t+1500}
+ if(faellig){if(t>faellig){faellig=0;pruefe()}}else if(t-zuletztGeprueft>2000){zuletztGeprueft=t;versatz()}}
+function zeichne(){const hinweis=bewegtKam?'KAMERA BEWEGT: neu kalibrieren':warn;
+ if(hinweis){x.fillStyle='#f33';x.font='bold 30px sans-serif';x.textAlign='center';x.fillText(hinweis,cv.width/2,36)}x.strokeStyle='#ffe066';x.lineWidth=1;
  if(H){for(const r of[15.9,99,107,162,170]){x.beginPath();for(let g=0;g<=360;g+=4){const p=map(Hi,...polar(r,g));g?x.lineTo(...p):x.moveTo(...p)}x.stroke()}
   for(let g=9;g<360;g+=18){x.beginPath();x.moveTo(...map(Hi,...polar(15.9,g)));x.lineTo(...map(Hi,...polar(170,g)));x.stroke()}}
  if(H){x.fillStyle='#ffe066';x.font='bold 22px sans-serif';x.textAlign='center';x.fillText('20',...map(Hi,...polar(192,0)))}
@@ -2686,7 +2715,7 @@ let zuletzt=0;
 function schleife(t){requestAnimationFrame(schleife);if(t-zuletzt<100||!video.videoWidth)return;zuletzt=t;
  const h=Math.round(800*video.videoHeight/video.videoWidth);
  if(cv.height!==h){cv.height=h;ref=prev=roi=null;ladeKal(h);status(H?'Kalibrierung passt. „Board ist leer“ tippen.':'Bitte für diese Ausrichtung kalibrieren.')}
- x.drawImage(video,0,0,800,h);analyse();zeichne()}
+ x.drawImage(video,0,0,800,h);kontrolle(t);analyse();zeichne()}
 
 let laeuft=false;
 async function kamera(){
@@ -2721,16 +2750,16 @@ $('weiter').onclick=()=>{naechster();if(prev)ref=prev};
 $('weg').onclick=zurueck;
 let kNr=0,kFaktor=1,kWurf=null;
 function tafel(){const k=(w,t,an)=>`<button data-w="${w}"${an?' class="an"':''}>${t}</button>`;
- $('korr').innerHTML=`<div><b>Pfeil ${kNr+1}: welches Feld?</b></div><div>${k('f1','Single',kFaktor===1)}${k('f2','Double',kFaktor===2)}${k('f3','Triple',kFaktor===3)}</div><div>${Array.from({length:20},(_,i)=>k(i+1,['','','D','T'][kFaktor]+(i+1))).join('')}</div><div>${k('25','25')}${k('bull','Bull')}${k('0','Aus')}${k('weg','Löschen')}${k('zu','Zurück')}</div>`}
+ $('korr').innerHTML=`<div><b>Pfeil ${kNr+1}: welches Feld?</b>${((wurf[kNr]||{}).wahl||[]).map((w,i)=>k('s'+i,w.t)).join('')}</div><div>${k('f1','Single',kFaktor===1)}${k('f2','Double',kFaktor===2)}${k('f3','Triple',kFaktor===3)}</div><div>${Array.from({length:20},(_,i)=>k(i+1,['','','D','T'][kFaktor]+(i+1))).join('')}</div><div>${k('25','25')}${k('bull','Bull')}${k('0','Aus')}${k('weg','Löschen')}${k('zu','Zurück')}</div>`}
 $('pfeile').onclick=e=>{const i=[...$('pfeile').children].indexOf(e.target);if(rolle!=='haupt'||i<0||i>2)return;
  kNr=Math.min(i,wurf.length);kFaktor=1;kWurf=wurf;tafel();$('korr').hidden=false};
 $('korr').onclick=e=>{const v=e.target.dataset.w;if(!v)return;
  if(v[0]==='f'){kFaktor=+v[1];return tafel()}
  $('korr').hidden=true;if(v==='zu')return;
  if(kWurf!==wurf)return status('Inzwischen ist der nächste dran. Erst „Rückgängig“, dann korrigieren.');
- const n=+v,alt=wurf[kNr];
+ const alt=wurf[kNr],vor=v[0]==='s'&&alt&&alt.wahl[+v[1]],n=+v;
  if(v==='weg'){if(alt)wurf.splice(kNr,1)}
- else{const w=v==='bull'?{t:'Bull',p:50,d:true}:n===25?{t:'25',p:25}:n===0?{t:'Aus',p:0}:{t:['','','D','T'][kFaktor]+n,p:kFaktor*n,d:kFaktor===2};
+ else{const w=vor?vor:v==='bull'?{t:'Bull',p:50,d:true}:n===25?{t:'25',p:25}:n===0?{t:'Aus',p:0}:{t:['','','D','T'][kFaktor]+n,p:kFaktor*n,d:kFaktor===2};
   wurf[kNr]={...w,P:alt?alt.P:[0,999],ids:alt&&alt.ids}}
  const bildNr=merke(kNr+1,alt?alt.t:'–',v==='weg'?'gelöscht':wurf[kNr].t,alt&&alt.ids);
  log('Bilder in fehler-'+String(bildNr).padStart(2,'0')+' · Korrigiert: Pfeil '+(kNr+1)+' '+(alt?alt.t:'–')+' → '+(wurf[kNr]&&v!=='weg'?wurf[kNr].t:'gelöscht'));ende=false;zeige()};
